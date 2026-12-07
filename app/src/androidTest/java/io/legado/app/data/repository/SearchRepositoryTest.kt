@@ -14,6 +14,7 @@ import io.legado.app.ui.book.search.SearchViewModel
 import io.legado.app.ui.navigation.SearchRoute
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Test
@@ -347,6 +348,70 @@ class SearchRepositoryTest {
         assertEquals(listOf("Query", "Exact author", "Kind match", "Query suffix", "Unrelated"), result.map { it.row.name })
         assertEquals(2, result.first().origins.size)
         assertEquals(6, database.searchSessionDao.results(initial.id).size)
+    }
+
+    @Test fun observerShowsFirstSourceResultsWhileOtherSourcesAreStillPending() = runBlocking {
+        val fast = source("fast"); val slow = source("slow"); val release = CompletableDeferred<Unit>()
+        fetch = { src, _, _, _ ->
+            if (src.bookSourceUrl == slow.bookSourceUrl) release.await()
+            listOf(book(src, name = src.bookSourceName, url = "${src.bookSourceUrl}/book"))
+        }
+        val initial = session()
+        val latest = MutableStateFlow<SearchSessionFrame?>(null)
+        val observer = launch(Dispatchers.Default) { repository.observe(initial.id).collect { latest.value = it } }
+        val search = launch(Dispatchers.Default) { repository.searchPage(initial.id, false, active) }
+        try {
+            val partial = withTimeout(5_000) { latest.first { it != null && it.results.isNotEmpty() } }!!
+            assertEquals(listOf("fast"), partial.results.map { it.row.name })
+            assertEquals(SearchSessionStatus.Running, partial.session.status)
+            assertEquals(1, partial.session.done); assertEquals(2, partial.session.total)
+            assertTrue(search.isActive)
+            release.complete(Unit); search.join()
+            val done = withTimeout(5_000) { latest.first { it?.session?.status == SearchSessionStatus.Ready } }!!
+            assertEquals(setOf("fast", "slow"), done.results.map { it.row.name }.toSet())
+        } finally { release.complete(Unit); search.cancelAndJoin(); observer.cancelAndJoin() }
+    }
+
+    @Test fun observerKeepsUpWithManyConcurrentSourceCommits() = runBlocking {
+        val count = 60
+        val sources = (0 until count).map { source("s$it") }
+        val blocked = sources.last(); val release = CompletableDeferred<Unit>()
+        fetch = { src, _, _, _ ->
+            if (src.bookSourceUrl == blocked.bookSourceUrl) release.await()
+            (0 until 5).map { book(src, name = "${src.bookSourceName}-$it", url = "${src.bookSourceUrl}/$it") }
+        }
+        val initial = session()
+        val latest = MutableStateFlow<SearchSessionFrame?>(null)
+        val observer = launch(Dispatchers.Default) { repository.observe(initial.id).collect { latest.value = it } }
+        val search = launch(Dispatchers.Default) { repository.searchPage(initial.id, false, active) }
+        try {
+            // Every finished source must reach the screen while the last one is still outstanding.
+            val partial = withTimeout(10_000) { latest.first { (it?.session?.done ?: 0) == count - 1 && it!!.results.size == (count - 1) * 5 } }!!
+            assertEquals(SearchSessionStatus.Running, partial.session.status)
+            assertTrue(search.isActive)
+            release.complete(Unit); search.join()
+            val done = withTimeout(5_000) { latest.first { it?.session?.status == SearchSessionStatus.Ready } }!!
+            assertEquals(count * 5, done.results.size); assertEquals(count, done.session.done)
+        } finally { release.complete(Unit); search.cancelAndJoin(); observer.cancelAndJoin() }
+    }
+
+    @Test fun screenStateShowsEarlyResultsBeforeTheSlowestSourceFinishes() = runBlocking {
+        val fast = source("fast"); val slow = source("slow"); val release = CompletableDeferred<Unit>()
+        fetch = { src, _, _, _ ->
+            if (src.bookSourceUrl == slow.bookSourceUrl) release.await()
+            listOf(book(src, name = src.bookSourceName, url = "${src.bookSourceUrl}/book"))
+        }
+        try {
+            withModel(SavedStateHandle(mapOf("searchDraftId" to id))) { model ->
+                withTimeout(5_000) { while (model.state.value.results.isEmpty()) delay(20) }
+                val state = model.state.value
+                assertEquals(listOf("fast"), state.results.map { it.row.name })
+                assertTrue(state.searching)
+                assertEquals(false, state.draft?.showInputHelp)
+                release.complete(Unit)
+                waitFor { model.state.value.session?.status == SearchSessionStatus.Ready && model.state.value.results.size == 2 }
+            }
+        } finally { release.complete(Unit) }
     }
 
     private suspend fun waitFor(condition: suspend () -> Boolean) = withTimeout(10_000) { while (!condition()) delay(20) }
