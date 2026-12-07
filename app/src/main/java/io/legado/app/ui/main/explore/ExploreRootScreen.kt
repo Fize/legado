@@ -21,6 +21,8 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
@@ -101,13 +103,13 @@ fun ExploreRootScreen(
         topBar = {
             LegadoTopAppBar(
                 title = stringResource(R.string.discovery),
-                modernSearch = true,
-                searchQuery = uiState.searchQuery,
-                onSearchQueryChange = exploreViewModel::setSearchQuery,
-                searchPlaceholder = stringResource(R.string.screen_find),
                 actions = {
-                    TextButton(onClick = onSearchBooks, modifier = Modifier.testTag("explore-search-books")) {
-                        Text(stringResource(R.string.find_books_online), maxLines = 1)
+                    // Discovery has no local filter; the only search here is the network book search.
+                    IconButton(onClick = onSearchBooks, modifier = Modifier.testTag("explore-search-books")) {
+                        Icon(
+                            imageVector = Icons.Default.Search,
+                            contentDescription = stringResource(R.string.find_books_online),
+                        )
                     }
                     IconButton(onClick = onManageSources) {
                         Icon(
