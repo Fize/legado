@@ -3,6 +3,7 @@ package io.legado.app.ui.navigation
 import android.app.Activity
 import android.content.Intent
 import androidx.appcompat.app.AppCompatActivity
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material.icons.Icons
@@ -149,6 +150,8 @@ fun LegadoApp(
                 ))
             } else if (key is OpenUrlConfirmRoute || key is VerificationCodeRoute) {
                 DialogSceneStrategy.dialog()
+            } else if (key in TopLevelRoutes) {
+                mapOf(TOP_LEVEL_ENTRY to true)
             } else {
                 emptyMap()
             },
@@ -204,8 +207,12 @@ fun LegadoApp(
     NavDisplay(
         entries = entries,
         onBack = navigateBack,
-        modifier = Modifier.fillMaxSize(),
+        // Opaque theme background behind the pages, so nothing from the window shows through mid-transition.
+        modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background),
         sceneStrategies = listOf(DialogSceneStrategy()),
+        transitionSpec = { pushTransition() },
+        popTransitionSpec = { popTransition() },
+        predictivePopTransitionSpec = { popTransition(predictive = true) },
     )
 }
 
